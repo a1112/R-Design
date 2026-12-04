@@ -1,6 +1,6 @@
 import { test, expect, type WebSocketRoute } from '@playwright/test';
-import type { Stroke, RuntimeFrame } from '../../packages/protocol/src/index';
 import { BridgeClient, baseURL } from './bridge-client';
+import { annotationStorage } from './annotation-storage';
 
 test('local workbench reauthenticates a revoked session during reconnect and retains the frozen draft', async ({ page, request }) => {
   const client = await new BridgeClient(request).connect();
@@ -33,13 +33,10 @@ test('local workbench reauthenticates a revoked session during reconnect and ret
   await page.mouse.up();
   const note = 'E2E 会话失效后重新授权：保留完整冻结画面和笔迹草稿。';
   await page.getByTestId('annotation-text').fill(note);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`) ?? '[]').length)).toBe(1);
-  await expect.poll(() => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.frame`) ?? 'null')?.image))).toBeTruthy();
-  const draft = await page.evaluate(() => ({
-    strokes: JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`) ?? '[]') as Stroke[],
-    frame: JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.frame`) ?? 'null') as RuntimeFrame,
-    note: localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.note`),
-  }));
+  await expect(page.getByTestId('annotation-draft-status')).toContainText('已保存在本机');
+  const draft = (await annotationStorage(page)).draft!;
+  expect(draft.strokes).toHaveLength(1);
+  expect(draft.frame?.image).toMatch(/^data:image\/png;base64,/);
   await expect(page.getByTestId('save-annotation')).toBeEnabled();
   const baselineBootstrap = bootstrapRequests;
   const baselineConnections = sockets.length;
@@ -52,15 +49,9 @@ test('local workbench reauthenticates a revoked session during reconnect and ret
   await expect.poll(() => sockets.length).toBeGreaterThan(baselineConnections);
   await expect(page.locator('.connection')).toContainText('Bridge 已连接');
   await expect(page.getByTestId('mode-observe')).toHaveClass(/active/);
-  const retained = await page.evaluate(() => ({
-    strokes: JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`) ?? '[]'),
-    frame: JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.frame`) ?? 'null'),
-    note: localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.note`),
-  }));
-  expect(retained.strokes).toEqual(draft.strokes);
-  expect(retained.frame.id).toBe(draft.frame.id);
-  expect(retained.frame.image).toBe(draft.frame.image);
-  expect(retained.note).toBe(note);
+  const retained = (await annotationStorage(page)).draft;
+  expect(retained).toEqual(draft);
+  expect(retained?.text).toBe(note);
   await expect(page.getByTestId('annotation-text')).toHaveValue(note);
   await expect(page.getByTestId('save-annotation')).toBeEnabled();
   await page.getByTestId('save-annotation').click();
@@ -68,5 +59,5 @@ test('local workbench reauthenticates a revoked session during reconnect and ret
   const state = await client.state();
   const saved = state.project.annotations.find(annotation => annotation.text === note)!;
   expect(saved.strokes).toEqual(draft.strokes);
-  expect(state.project.snapshots.find(frame => frame.id === saved.anchor.frameId)?.image).toBe(draft.frame.image);
+  expect(state.project.snapshots.find(frame => frame.id === saved.anchor.frameId)?.image).toBe(draft.frame?.image);
 });

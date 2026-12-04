@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "mcp": "tsx packages/mcp-server/src/index.ts",
+    "mcp": "node --import tsx packages/mcp-server/src/index.ts",
     "worker": "tsx apps/agent-worker/src/index.ts",
     "team:start": "tsx apps/team-server/src/index.ts",
     "test:team:e2e": "playwright test --config playwright.team.config.ts",

@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { createTeamApp, isLoopback, validateBind, validatePublicOrigin } from '../../apps/team-server/src/server';
+import type { TeamRAuth } from '../../apps/team-server/src/r-auth';
 import { canonical } from '../../apps/team-server/src/store';
 import type { TeamProject, TeamUser, TeamVersion } from '../../packages/team-protocol/src/index';
 
@@ -75,7 +76,7 @@ async function rawRequest(port: number, pathname: string, options: { method?: st
   });
 }
 
-async function fixture(options: { directory?: string; basePath?: string; staticDirectory?: string; publicOrigin?: string } = {}) {
+async function fixture(options: { directory?: string; basePath?: string; staticDirectory?: string; publicOrigin?: string; rAuth?: TeamRAuth } = {}) {
   const directory = options.directory ?? await mkdtemp(path.join(os.tmpdir(), 'rd-team-'));
   if (!options.directory) directories.push(directory);
   const service = createTeamApp({ dataDirectory: directory, publicOrigin: options.publicOrigin ?? origin,
@@ -133,6 +134,45 @@ describe('team control plane', () => {
     expect(() => validateBind('127.evil.example', undefined)).toThrow();
     expect(() => validateBind('0.0.0.0', undefined)).toThrow();
     expect(() => validateBind('0.0.0.0', 'https://design.example.test')).not.toThrow();
+  });
+  it('authorizes an R-Auth identity using the existing team account and rechecks central logout', async () => {
+    const publicOrigin = 'https://design.example.test';
+    const issuer = 'https://accounts.example.test/realms/r-auth';
+    const bindings = new Map<string, string>();
+    let active = true;
+    const f = await fixture({ publicOrigin, basePath: '/design', rAuth: {
+      origin: publicOrigin, issuer, bindings, mobile: true,
+      routes(req, res) {
+        if (!req.url?.startsWith('/_r-auth/')) return false;
+        res.writeHead(303, { Location: '/design/team' });
+        res.end();
+        return true;
+      },
+      async session(req) {
+        if (!active || !req.headers.cookie?.startsWith('fixture=')) return null;
+        const subject = req.headers.cookie.slice('fixture='.length);
+        return { issuer: subject === 'wrong-realm' ? 'https://other.example.test' : issuer, subject };
+      },
+      async logoutSession() { active = false; },
+    } });
+    const ownerId = String(f.service.store.get('SELECT id FROM users WHERE admin=1')?.id);
+    bindings.set('owner-subject', ownerId);
+    bindings.set('wrong-realm', ownerId);
+    expect((await f.request('/auth/providers')).data).toEqual({ password: false,
+      rAuth: '/_r-auth/login?next=%2Fdesign%2Fteam', device: '/_r-auth/device?next=%2Fdesign%2Fteam' });
+    expect((await rawRequest(f.address.port, '/_r-auth/login', { headers: { Host: 'design.example.test' } })).status).toBe(303);
+    expect((await f.request('/auth/login', { email: 'owner@example.test', password })).status).toBe(403);
+    expect((await f.request('/auth/me')).status).toBe(401);
+    expect((await f.request('/auth/me', undefined, 'fixture=unbound')).status).toBe(401);
+    expect((await f.request('/auth/me', undefined, 'fixture=wrong-realm')).status).toBe(401);
+    const me = await f.request('/auth/me', undefined, 'fixture=owner-subject');
+    expect(me.status).toBe(200);
+    expect(me.data).toMatchObject({ provider: 'r-auth', user: { id: ownerId, admin: true } });
+    const created = await f.project('fixture=owner-subject');
+    expect((await f.request(`/projects/${created.id}`, undefined, 'fixture=owner-subject')).status).toBe(200);
+    expect((await f.request('/auth/logout', {}, 'fixture=owner-subject', { Origin: 'https://evil.example.test' })).status).toBe(403);
+    expect((await f.request('/auth/logout', {}, 'fixture=owner-subject')).status).toBe(200);
+    expect((await f.request('/projects', undefined, 'fixture=owner-subject')).status).toBe(401);
   });
   it('bootstraps a password-hashed administrator and issues hashed HttpOnly sessions', async () => {
     const f = await fixture();

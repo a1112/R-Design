@@ -31,6 +31,31 @@ Owners manage members. Owners and designers publish and submit versions. Owners 
 
 Production uses a loopback reverse proxy and HTTPS. Send the public `Host` and overwrite `X-Forwarded-For` with the actual client address; set `X-Forwarded-Proto` to HTTPS. Proxy headers are trusted only from loopback addresses. The service validates `Host`, `Origin` and browser fetch metadata, requires JSON writes, and issues HttpOnly, SameSite Strict, Secure cookies for HTTPS origins. Sessions last eight hours, survive restarts and are stored as hashes. Logout revokes a session; changing a password revokes every session for that account. Login failures use persistent account and client address limits.
 
+## R-Auth sign-in
+
+Register `r-design-team` in the shared R-Auth realm with the public team site's
+exact HTTPS origin plus `/_r-auth/callback`. Generate its R-Auth project kit and
+integration key. Install the kit's locked dependencies and set the following on
+the Team service process.
+
+- `RDESIGN_TEAM_PUBLIC_ORIGIN` matches the issuer registration's app origin.
+- `R_AUTH_PROJECT_KIT` points to the absolute path of the generated kit.
+- `OIDC_ISSUER`, `OIDC_CLIENT_SECRET`, `R_AUTH_ORIGIN` and `R_AUTH_SESSION_KEY`
+  are the ordinary R-Auth project configuration. Use separate managed secrets.
+- `R_AUTH_USER_BINDINGS_JSON` maps the verified R-Auth subjects in this exact
+  issuer to existing Team user UUIDs. Use the Team owner/admin provisioning path
+  before binding a new member. Project roles come from existing memberships.
+- `R_AUTH_DEVICE_LOGIN=true` displays the mobile authorization link when this
+  project has been enabled for it in R-Auth.
+
+Proxy `/_r-auth/` from this HTTPS vhost to the same Team process that serves
+`${BASE_PATH}/team` and `${BASE_PATH}/api/team`. Forward the public `Host` and
+preserve cookie and origin handling. Disable access logging on `/_r-auth/callback`
+to keep the authorization query out of request logs. Each authenticated request
+rechecks the central project session. Team sign-out revokes this project session.
+Password sign-in and password changes are available in local-password mode. The
+local Bridge's device pairing still controls access to a particular design instance.
+
 Store `team.sqlite` and its WAL files outside the public directory. Use an online SQLite backup or stop the service before copying the database, rather than copying only the active main file. Protect backups as account and design data. The static handler exposes only compiled assets, favicons and `/team` deep links, and rejects paths that resolve outside the public directory.
 
 Screenshot uploads accept nonanimated PNG, JPEG and WebP, up to 10 MiB, 8192 pixels per dimension and 32 megapixels. PNG checks include CRC, decoded scanline sizes and filters, with a 128 MiB decoded memory cap. JPEG and WebP signatures, frame dimensions and container structure are checked. APNG, animated WebP, SVG and executable URLs are rejected. A `sourceUrl` is an HTTPS reference link only. Versions accept up to 1000 layers, 100 evidence records, 60,000 diff characters and 6000 summary or evidence detail characters. Comment anchors use normalized coordinates in `[0,1]`.

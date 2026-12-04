@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, lstat, realpath, rename, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 import type { Project, ChangeSet, RuntimeFrame, ProjectSummary as SharedProjectSummary, EngineeringBundle } from '../../protocol/src/index.js';
-import { createProject, digest, DomainError } from '../../document-core/src/index.js';
+import { createProject, digest, DomainError, recordOperation } from '../../document-core/src/index.js';
 import { codeHash } from '../../source-binding/src/index.js';
 import { CORE_PROJECT_DEPENDENCIES, reviewedRuntimeDependencies, reviewedDependency } from './runtime-dependencies.js';
 import { assertProfileCoreVersions, assertProfileExecution, runtimeProfileFromPackage, type RuntimeProfile } from './runtime-profiles.js';
@@ -313,7 +313,8 @@ export class ProjectWorkspace {
     const persist = async () => { try { await this.save(); } catch { this.dirty = true; throw new DomainError('STORE_SAVE_FAILED', '项目操作收据无法持久化，请用同一 operationId 重试', 503, true); } };
     const run = this.queue.then(async () => {
       if (this.dirty) await persist();
-      const operation = envelope && Object.hasOwn(this.state.operations, envelope.operationId) ? this.state.operations[envelope.operationId] : undefined;
+      const id = envelope?.operationId;
+      const operation = typeof id === 'string' && Object.hasOwn(this.state.operations, id) ? this.state.operations[id] : undefined;
       if (operation) {
         if (operation.fingerprint !== fingerprint) throw new DomainError('OPERATION_COLLISION', '相同 operationId 对应不同项目操作', 409);
         if (operation.status === 'pending') throw new DomainError('OPERATION_OUTCOME_UNKNOWN', '服务在项目操作确认前中断，不能自动重复执行', 409);
@@ -323,16 +324,16 @@ export class ProjectWorkspace {
       if (!envelope || !Number.isSafeInteger(envelope.expectedRevision) || envelope.expectedRevision !== this.state.revision) throw new DomainError('REVISION_CONFLICT', `项目目录已更新，请刷新至版本 ${this.state.revision}`, 409);
       if (typeof envelope.operationId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(envelope.operationId)) throw new DomainError('INVALID_OPERATION_ID', 'operationId 必须是 8–128 位字母、数字、短横线或下划线', 400);
       const backup = JSON.stringify(this.state);
-      this.state.operations[envelope.operationId] = { fingerprint, status: 'pending', revision: this.state.revision };
+      recordOperation(this.state.operations, envelope.operationId, { fingerprint, status: 'pending', revision: this.state.revision });
       try { await this.save(); } catch { this.state = JSON.parse(backup); this.dirty = false; throw new DomainError('STORE_SAVE_FAILED', '无法保存项目操作开始记录，尚未执行该操作', 503, true); }
       let result: T;
       try { this.mutationDepth++; result = await mutation(); }
       catch (error) {
         this.state = JSON.parse(backup); const failure = error as DomainError;
-        this.state.operations[envelope.operationId] = { fingerprint, status: 'failed', revision: this.state.revision, error: { code: failure.code ?? 'MUTATION_FAILED', message: failure.message, status: failure.status ?? 400, retryable: failure.retryable ?? false } };
+        recordOperation(this.state.operations, envelope.operationId, { fingerprint, status: 'failed', revision: this.state.revision, error: { code: failure.code ?? 'MUTATION_FAILED', message: failure.message, status: failure.status ?? 400, retryable: failure.retryable ?? false } });
         await persist(); throw error;
       } finally { this.mutationDepth--; }
-      this.state.revision++; this.state.operations[envelope.operationId] = { fingerprint, status: 'completed', result, revision: this.state.revision }; await persist(); return result;
+      this.state.revision++; recordOperation(this.state.operations, envelope.operationId, { fingerprint, status: 'completed', result, revision: this.state.revision }); await persist(); return result;
     }); this.queue = run.catch(() => {}); return run;
   }
   private async template(directory: string, template: ProjectTemplate) {

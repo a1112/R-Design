@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { teamRAuth } from './r-auth';
 import { createTeamApp, validateBind } from './server';
 
 const host = process.env.RDESIGN_TEAM_HOST ?? '127.0.0.1';
@@ -13,6 +14,7 @@ const service = createTeamApp({
   adminEmail: process.env.RDESIGN_TEAM_ADMIN_EMAIL,
   adminPassword: process.env.RDESIGN_TEAM_ADMIN_PASSWORD,
   adminName: process.env.RDESIGN_TEAM_ADMIN_NAME,
+  rAuth: await teamRAuth(),
 });
 const server = service.app.listen(port, host, () => console.log(`R-Design team service listening on ${host}:${port}`));
 let closing = false;

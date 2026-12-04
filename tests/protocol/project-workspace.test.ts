@@ -49,6 +49,15 @@ async function mutate<T>(catalog: ProjectWorkspace, operationId: string, fingerp
   return catalog.write({ expectedRevision: catalog.catalog.revision, operationId }, fingerprint, mutation);
 }
 
+it('retains the same catalog receipt through reloads for every allowed identifier', async () => {
+  const { catalog, directory, legacyWorkspace, store } = await workspace();
+  const before = await new ProjectWorkspace(directory, legacyWorkspace, repoRoot).load(store.project);
+  const envelope = { expectedRevision: catalog.catalog.revision, operationId: '__proto__' };
+  expect(await before.write(envelope, 'rename', () => 'renamed')).toBe('renamed');
+  const reopened = await new ProjectWorkspace(directory, legacyWorkspace, repoRoot).load(store.project);
+  expect(await reopened.write(envelope, 'rename', () => 'unexpected repeat')).toBe('renamed');
+});
+
 async function ownedDirectories(directory: string) {
   try { return await readdir(path.join(directory, 'projects')); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }

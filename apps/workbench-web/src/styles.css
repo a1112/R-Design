@@ -295,6 +295,11 @@ h3 { font-size: 12px; }
 .text-button { display: flex; justify-content: flex-start; border-radius: 3px; padding: 7px 0; color: #0d8ee8; font-size: 10px; }
 .annotation-card .text-button { margin-top: 5px; font-size: 10px; }
 .offline-note { display: flex; gap: 5px; margin-top: 10px; border-radius: 4px; padding: 10px; background: #fff8e9; color: #b09255; font-size: 11px; }
+.annotation-save-status { margin: 8px 0; color: #50635e; font-size: 11px; line-height: 1.5; }
+.inspector [data-testid="annotation-storage-error"] { margin-bottom: 10px; overflow-wrap: anywhere; }
+.offline-projects { display: flex; max-width: 28rem; flex-direction: column; align-items: stretch; gap: 10px; padding: 0 18px; }
+.offline-projects h1 { font-size: 18px; }
+.offline-projects button { justify-content: center; }
 .task-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 35px 13px; color: #c1c1c1; text-align: center; }
 .task-empty p { color: #929292; font-size: 12px; }
 .task-empty small { font-size: 10px; line-height: 1.9; }

@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Camera } from '../../packages/canvas-core/src/index';
-import type { RuntimeFrame, ObservedNode, ChangeSet, Stroke } from '../../packages/protocol/src/index';
+import type { RuntimeFrame, ObservedNode, ChangeSet } from '../../packages/protocol/src/index';
 import { BridgeClient, baseURL, runtimeVersion } from './bridge-client';
+import { annotationStorage } from './annotation-storage';
 
 test.describe.configure({ timeout: 240_000 });
 
@@ -111,7 +112,7 @@ test('hand, Space drag and middle-button pan never dispatch business input or in
   await drag(page,{x:b.x+b.width*.4,y:b.y+b.height*.4},{x:90,y:55});
   await expect.poll(async()=> (await camera(page)).x).toBeCloseTo(before.x+90,1);
   expect((await camera(page)).y).toBeCloseTo(before.y+55,1);
-  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`)??'[]'))).toEqual([]);
+  expect((await annotationStorage(page)).draft).toBeNull();
   await surface.focus(); await page.keyboard.press('v');
   await expect(page.getByTestId('mode-design')).toHaveClass(/active/);
   await expect(page.getByTestId('infinite-viewport')).not.toHaveClass(/is-space/);
@@ -135,7 +136,7 @@ test('hand, Space drag and middle-button pan never dispatch business input or in
   await expect.poll(async()=> (await camera(page)).x).toBeCloseTo(before.x-95,1);
   expect((await camera(page)).y).toBeCloseTo(before.y+63,1);
   expect(remoteInputs).toBe(0);
-  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`)??'[]'))).toEqual([]);
+  expect((await annotationStorage(page)).draft).toBeNull();
   await page.getByTestId('mode-design').click();
   await page.getByTestId('canvas-fit').click();
   await page.locator('.sidebar-tabs').getByRole('button',{name:'图层',exact:true}).click();
@@ -177,8 +178,8 @@ test('transformed object selection, pen coordinates and native target remain att
   await page.mouse.move(startScreen.x,startScreen.y);
   await page.mouse.down();
   await page.mouse.move(endScreen.x,endScreen.y,{steps:4}); await page.mouse.up();
-  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`)??'[]').length)).toBe(1);
-  const stroke:Stroke=await page.evaluate(()=>JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`)??'[]')[0]);
+  await expect.poll(async()=>(await annotationStorage(page)).draft?.strokes.length).toBe(1);
+  const stroke=(await annotationStorage(page)).draft!.strokes[0];
   expect(stroke.points[0].x).toBeCloseTo((startScreen.x-frozenBox.x)*frozen.width/frozenBox.width,1); expect(stroke.points[0].y).toBeCloseTo((startScreen.y-frozenBox.y)*frozen.height/frozenBox.height,1);
   expect(stroke.points.at(-1)!.x).toBeCloseTo((endScreen.x-frozenBox.x)*frozen.width/frozenBox.width,1); expect(stroke.points.at(-1)!.y).toBeCloseTo((endScreen.y-frozenBox.y)*frozen.height/frozenBox.height,1);
   const native=await page.evaluate(()=>(window as unknown as {__RDESIGN_WORKBENCH__:WorkbenchCanvasAPI}).__RDESIGN_WORKBENCH__.nativeTarget());
@@ -189,7 +190,7 @@ test('transformed object selection, pen coordinates and native target remain att
   await surface.focus(); await page.keyboard.press('h');
   const navBox=(await page.getByTestId('infinite-viewport').boundingBox())!;
   await drag(page,{x:navBox.x+navBox.width*.45,y:navBox.y+navBox.height*.45},{x:70,y:45});
-  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem(`rdesign.project.${location.pathname.split('/')[2]}.strokes`)??'[]'))).toEqual([stroke]);
+  expect((await annotationStorage(page)).draft?.strokes).toEqual([stroke]);
   expect(await page.evaluate(()=>(window as unknown as {__RDESIGN_WORKBENCH__:WorkbenchCanvasAPI}).__RDESIGN_WORKBENCH__.nativeTarget())).toBeNull();
 });
 

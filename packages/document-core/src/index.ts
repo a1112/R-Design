@@ -8,6 +8,9 @@ export class DomainError extends Error {
 }
 interface Operation { fingerprint: string; status?:'pending'|'completed'|'failed'; result?: unknown; revision: number; error?:{code:string;message:string;status:number;retryable:boolean} }
 interface Stored { schemaVersion: 1; project: Project; changes: ChangeSet[]; operations: Record<string, Operation> }
+export function recordOperation<T>(operations: Record<string, T>, id: string, operation: T) {
+  Object.defineProperty(operations, id, { value: operation, configurable: true, enumerable: true, writable: true });
+}
 export function validateEnvelope(envelope: WriteEnvelope, project: Project) {
   if (!envelope || envelope.projectId !== project.id) throw new DomainError('PROJECT_MISMATCH', '项目身份不匹配', 400);
   if (!Number.isSafeInteger(envelope.expectedRevision) || envelope.expectedRevision !== project.revision) throw new DomainError('REVISION_CONFLICT', `项目已更新，请刷新至版本 ${project.revision}`);
@@ -52,17 +55,18 @@ export class DocumentStore {
     const persist=async()=>{try{await this.save();}catch(error){this.dirty=true;throw new DomainError('STORE_SAVE_FAILED','操作收据暂时无法持久化；已执行操作不会自动重放，请恢复存储后用相同 operationId 重试',503,true);}};
     const run = this.queue.then(async () => {
       if(this.dirty)await persist();
-      const operation = this.state.operations[envelope?.operationId];
+      const id = envelope?.operationId;
+      const operation = typeof id === 'string' && Object.hasOwn(this.state.operations, id) ? this.state.operations[id] : undefined;
       if (operation) {if(operation.fingerprint!==fingerprint)throw new DomainError('OPERATION_COLLISION','相同 operationId 对应不同操作',409);if(operation.status==='pending')throw new DomainError('OPERATION_OUTCOME_UNKNOWN','服务在该操作确认前中断；不能自动重复产生副作用，请先核对运行结果',409,false);if(operation.status==='failed'&&operation.error)throw new DomainError(operation.error.code,operation.error.message,operation.error.status,operation.error.retryable);return operation.result as T;}
       validateEnvelope(envelope,this.project);
       const backup=JSON.stringify(this.state);
       // Persist a durable fence before any browser, file or provider side effect.
-      this.state.operations[envelope.operationId]={fingerprint,status:'pending',revision:this.project.revision};
+      recordOperation(this.state.operations,envelope.operationId,{fingerprint,status:'pending',revision:this.project.revision});
       try{await this.save();}catch(error){this.state=JSON.parse(backup);this.dirty=false;throw new DomainError('STORE_SAVE_FAILED','无法保存操作开始记录，尚未执行该操作',503,true);}
       let result:T;
       try{result=await mutation();}
-      catch(error){this.state=JSON.parse(backup);const failure=error as DomainError;this.state.operations[envelope.operationId]={fingerprint,status:'failed',revision:this.project.revision,error:{code:failure.code??'MUTATION_FAILED',message:failure.message,status:failure.status??400,retryable:failure.retryable??false}};await persist();throw error;}
-      this.project.revision+=1;this.state.operations[envelope.operationId]={fingerprint,status:'completed',result,revision:this.project.revision};
+      catch(error){this.state=JSON.parse(backup);const failure=error as DomainError;recordOperation(this.state.operations,envelope.operationId,{fingerprint,status:'failed',revision:this.project.revision,error:{code:failure.code??'MUTATION_FAILED',message:failure.message,status:failure.status??400,retryable:failure.retryable??false}});await persist();throw error;}
+      this.project.revision+=1;recordOperation(this.state.operations,envelope.operationId,{fingerprint,status:'completed',result,revision:this.project.revision});
       // A receipt save failure retains completed state and fences future writes until it flushes.
       await persist();return result;
     });

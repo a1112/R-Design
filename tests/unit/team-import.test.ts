@@ -17,6 +17,27 @@ describe('team engineering evidence import',()=>{
     const designs=parseEngineeringEvidence({schemaVersion:1,project:{name:'首页',snapshots:[frame('one'),frame('two')]},changes:[]});
     expect(designs.map(d=>d.id)).toEqual(['one','two']);
   });
+  it('keeps a short change near the end of a long source file in the uploaded evidence', () => {
+    const unchanged = '// Same application code\n'.repeat(2_000);
+    const [design] = parseEngineeringEvidence({ schemaVersion: 1, project: { snapshots: [] }, changes: [{
+      candidateFrame: { ...frame('candidate'), kind: 'candidate' }, patches: [{ file: 'src/View.tsx',
+        before: unchanged + '<h1>设备与显示器</h1>\n', after: unchanged + '<h1>设备与屏幕</h1>\n',
+      }],
+    }] });
+    expect(design.diff).toContain('- <h1>设备与显示器</h1>');
+    expect(design.diff).toContain('+ <h1>设备与屏幕</h1>');
+    expect(design.diff).not.toContain('Same application code');
+  });
+
+  it('explicitly marks evidence that exceeds the team diff limit', () => {
+    const [design] = parseEngineeringEvidence({ schemaVersion: 1, project: { snapshots: [] }, changes: [{
+      candidateFrame: { ...frame('candidate'), kind: 'candidate' }, patches: [{ file: 'src/View.tsx',
+        before: 'a\n'.repeat(20_000), after: 'b\n'.repeat(20_000),
+      }],
+    }] });
+    expect(design.diff.length).toBeLessThanOrEqual(60_000);
+    expect(design.diff).toContain('完整差异请查看本地候选');
+  });
   it('rejects unsupported schemas, live frames and documents with no screenshot',()=>{
     expect(()=>parseEngineeringEvidence({schemaVersion:3})).toThrow(/格式/);
     expect(()=>parseEngineeringEvidence({schemaVersion:1,project:{snapshots:[]},changes:[]})).toThrow(/截图/);

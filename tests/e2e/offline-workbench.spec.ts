@@ -1,6 +1,6 @@
 import { test, expect, type WebSocketRoute } from '@playwright/test';
 import { BridgeClient, baseURL } from './bridge-client';
-import { QUEUE_KEY } from '../../packages/annotation-core/src/index';
+import { annotationStorage } from './annotation-storage';
 
 test('AT-08 workbench preserves ink while offline, reconnects, and recovers a lost save acknowledgement without a duplicate', async ({ page, request }) => {
   const client = await new BridgeClient(request).connect();
@@ -35,15 +35,15 @@ test('AT-08 workbench preserves ink while offline, reconnects, and recovers a lo
   await page.mouse.up();
   await page.getByTestId('annotation-text').fill('E2E 离线笔迹：保持按钮点击行为。');
   await page.getByTestId('save-annotation').click();
-  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]').length, QUEUE_KEY)).toBe(1);
-  const queued = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]')[0], QUEUE_KEY);
+  await expect.poll(async () => (await annotationStorage(page)).outbox.length).toBe(1);
+  const queued = (await annotationStorage(page)).outbox[0];
   expect(queued.annotation.strokes[0].points.length).toBeGreaterThan(2);
   expect((await client.state()).project.annotations.some(annotation => annotation.id === queued.annotation.id)).toBeFalsy();
 
   offline = false;
   await page.context().setOffline(false);
   await expect(page.locator('.connection')).toContainText('Bridge 已连接', { timeout: 15_000 });
-  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]').length, QUEUE_KEY)).toBe(0);
+  await expect.poll(async () => (await annotationStorage(page)).outbox.length).toBe(0);
   const afterOffline = await client.state();
   const saved = afterOffline.project.annotations.find(annotation => annotation.id === queued.annotation.id);
   expect(saved?.strokes).toEqual(queued.annotation.strokes);
@@ -60,11 +60,11 @@ test('AT-08 workbench preserves ink while offline, reconnects, and recovers a lo
   });
   await page.getByTestId('annotation-text').fill('E2E 已保存，但响应丢失；重放不得重复。');
   await page.getByTestId('save-annotation').click();
-  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]').length, QUEUE_KEY)).toBe(1);
-  const lostAck = await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]')[0], QUEUE_KEY);
+  await expect.poll(async () => (await annotationStorage(page)).outbox.length).toBe(1);
+  const lostAck = (await annotationStorage(page)).outbox[0];
   await expect.poll(async () => (await client.state()).project.annotations.filter(annotation => annotation.id === lostAck.annotation.id).length).toBe(1);
   sockets.at(-1)!.close({ code: 1001, reason: 'E2E reconnect after lost acknowledgement' });
-  await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '[]').length, QUEUE_KEY), { timeout: 15_000 }).toBe(0);
+  await expect.poll(async () => (await annotationStorage(page)).outbox.length, { timeout: 15_000 }).toBe(0);
   expect((await client.state()).project.annotations.filter(annotation => annotation.id === lostAck.annotation.id)).toHaveLength(1);
   expect((await client.state()).changes).toHaveLength(initialChanges);
 });

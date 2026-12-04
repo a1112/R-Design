@@ -38,8 +38,17 @@ function FormError({error}:{error:string}){return error?<div className="team-for
 
 function Login({onLogin,message}:{onLogin:(user:TeamUser)=>void;message?:string}){
   const [email,setEmail]=useState(''),[password,setPassword]=useState('');const {busy,error,execute}=useMutation();
+  const [providers,setProviders]=useState<{password:boolean;rAuth:string|null;device:string|null}>();
+  const [providerError,setProviderError]=useState('');
+  useEffect(()=>{
+    let active=true;
+    void teamApi<{password:boolean;rAuth:string|null;device:string|null}>('/auth/providers')
+      .then(value=>{if(active)setProviders(value);})
+      .catch(()=>{if(active)setProviderError('暂时无法读取登录方式，请刷新后重试。');});
+    return ()=>{active=false;};
+  },[]);
   const submit=async(event:FormEvent)=>{event.preventDefault();const result=await execute<{user:TeamUser}>('/auth/login',{email:email.trim(),password});if(result)onLogin(result.user);};
-  return <div className="team-app team-login"><div className="team-login-story"><Brand/><div><span className="team-eyebrow">DESIGN WITH A HISTORY</span><h1>让每一次设计决策，<br/>都有迹可循。</h1><p>把设计版本、评审意见与审批记录，<br/>留在团队共同的工作空间。</p><div className="team-login-flow"><span><Layers size={18}/>设计版本</span><i/><span><MessageSquare size={18}/>团队评审</span><i/><span><ShieldCheck size={18}/>审批追溯</span></div></div><small>R-Design · 团队设计工作台</small></div><main className="team-login-main"><form onSubmit={event=>void submit(event)}><span className="team-login-icon"><LockKeyhole size={24}/></span><span className="team-eyebrow">WELCOME BACK</span><h2>登录团队工作空间</h2><p>使用管理员为你开通的团队账号。</p><label>邮箱<input data-testid="team-login-email" type="email" autoComplete="username" required value={email} onChange={event=>setEmail(event.target.value)} placeholder="name@company.com" disabled={busy}/></label><label>密码<input data-testid="team-login-password" type="password" autoComplete="current-password" required value={password} onChange={event=>setPassword(event.target.value)} placeholder="输入登录密码" disabled={busy}/></label>{message&&<div className="team-login-message" role="status">{message}</div>}<FormError error={error}/><button data-testid="team-login-submit" className="team-primary" disabled={busy}>{busy?<Loader2 size={16} className="team-spin"/>:<ArrowRight size={16}/>}登录工作空间</button><small>需要账号，请联系工作空间管理员。</small></form></main></div>;
+  return <div className="team-app team-login"><div className="team-login-story"><Brand/><div><span className="team-eyebrow">DESIGN WITH A HISTORY</span><h1>让每一次设计决策，<br/>都有迹可循。</h1><p>把设计版本、评审意见与审批记录，<br/>留在团队共同的工作空间。</p><div className="team-login-flow"><span><Layers size={18}/>设计版本</span><i/><span><MessageSquare size={18}/>团队评审</span><i/><span><ShieldCheck size={18}/>审批追溯</span></div></div><small>R-Design · 团队设计工作台</small></div><main className="team-login-main"><form onSubmit={event=>void submit(event)}><span className="team-login-icon"><LockKeyhole size={24}/></span><span className="team-eyebrow">WELCOME BACK</span><h2>登录团队工作空间</h2><p>使用管理员为你开通的团队账号。</p>{providers?.rAuth&&<a className="team-primary" href={providers.rAuth}>使用 R-Auth 登录</a>}{providers?.device&&<a className="team-secondary" href={providers.device}>使用手机授权登录</a>}{providerError&&<FormError error={providerError}/>}{providers?.password&&<><label>邮箱<input data-testid="team-login-email" type="email" autoComplete="username" required value={email} onChange={event=>setEmail(event.target.value)} placeholder="name@company.com" disabled={busy}/></label><label>密码<input data-testid="team-login-password" type="password" autoComplete="current-password" required value={password} onChange={event=>setPassword(event.target.value)} placeholder="输入登录密码" disabled={busy}/></label>{message&&<div className="team-login-message" role="status">{message}</div>}<FormError error={error}/><button data-testid="team-login-submit" className="team-primary" disabled={busy}>{busy?<Loader2 size={16} className="team-spin"/>:<ArrowRight size={16}/>}登录工作空间</button></>}<small>需要账号，请联系工作空间管理员。</small></form></main></div>;
 }
 
 function CreateProject({onClose,onCreated}:{onClose:()=>void;onCreated:(project:TeamProject)=>void}){
@@ -89,6 +98,7 @@ type Dialog='create'|'upload'|'members'|'profile'|'accounts'|null;
 type Screen='overview'|'pending'|'project';
 type Inspector='properties'|'review'|'activity';
 export function TeamWorkspace(){
+  const [isRAuth,setIsRAuth]=useState(false);
   const [user,setUser]=useState<TeamUser|null>(null),[authLoading,setAuthLoading]=useState(true),[loginMessage,setLoginMessage]=useState('');
   const [projects,setProjects]=useState<TeamProject[]>([]),[projectId,setProjectId]=useState(''),[detail,setDetail]=useState<TeamProjectDetail|null>(null);
   const [screen,setScreen]=useState<Screen>('overview'),[query,setQuery]=useState(''),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -98,7 +108,7 @@ export function TeamWorkspace(){
   const projectRef=useRef(projectId);projectRef.current=projectId;const detailGeneration=useRef(0),catalogGeneration=useRef(0),alive=useRef(true);
   const mutation=useMutation();
   const reset=useCallback(()=>{detailGeneration.current++;catalogGeneration.current++;setUser(null);setProjects([]);setDetail(null);setProjectId('');projectRef.current='';setVersionId('');setDialog(null);setScreen('overview');setError('');mutation.clearError();},[mutation.clearError]);
-  useEffect(()=>{alive.current=true;void teamApi<{user:TeamUser}>('/auth/me').then(result=>{if(alive.current)setUser(result.user);}).catch(cause=>{if(alive.current&&!(cause instanceof TeamApiError&&cause.status===401))setError(cause.message);}).finally(()=>{if(alive.current)setAuthLoading(false);});return ()=>{alive.current=false;detailGeneration.current++;catalogGeneration.current++;};},[]);
+  useEffect(()=>{alive.current=true;void teamApi<{user:TeamUser;provider?:string}>('/auth/me').then(result=>{if(alive.current){setUser(result.user);setIsRAuth(result.provider==='r-auth');}}).catch(cause=>{if(alive.current&&!(cause instanceof TeamApiError&&cause.status===401))setError(cause.message);}).finally(()=>{if(alive.current)setAuthLoading(false);});return ()=>{alive.current=false;detailGeneration.current++;catalogGeneration.current++;};},[]);
   const loadProjects=useCallback(async()=>{const generation=++catalogGeneration.current;try{const result=await teamApi<{projects:TeamProject[]}>('/projects');if(alive.current&&generation===catalogGeneration.current)setProjects(result.projects);}catch(cause){if(alive.current&&generation===catalogGeneration.current){if(cause instanceof TeamApiError&&cause.status===401)reset();else setError(cause instanceof Error?cause.message:'项目读取失败。');}}},[reset]);
   const loadDetail=useCallback(async(id:string,preferredVersion?:string)=>{const generation=++detailGeneration.current;setLoading(true);try{const next=await teamApi<TeamProjectDetail>(`/projects/${id}`);next.versions=next.versions.slice().sort((a,b)=>a.number-b.number);next.activity=next.activity.slice().sort((a,b)=>Date.parse(a.createdAt)-Date.parse(b.createdAt));if(!alive.current||generation!==detailGeneration.current||projectRef.current!==id)return;setDetail(next);setVersionId(current=>preferredVersion&&next.versions.some(v=>v.id===preferredVersion)?preferredVersion:next.versions.some(v=>v.id===current)?current:next.versions.at(-1)?.id||'');setError('');}
     catch(cause){if(alive.current&&generation===detailGeneration.current&&projectRef.current===id){if(cause instanceof TeamApiError&&cause.status===401)reset();else setError(cause instanceof Error?cause.message:'设计读取失败。');}}
@@ -164,7 +174,7 @@ export function TeamWorkspace(){
     {dialog==='create'&&<CreateProject onClose={closeDialog} onCreated={project=>{setDialog(null);setProjects(old=>[...old,project]);openProject(project.id);void loadProjects();}}/>}
     {dialog==='upload'&&detail&&<UploadVersion projectId={detail.project.id} onClose={closeDialog} onSaved={saved=>{setDialog(null);if(projectRef.current===saved.projectId){void loadDetail(saved.projectId,saved.id);setInspector('review');setNotice('设计版本已保存，可以提交审批。');}void loadProjects();}}/>}
     {dialog==='members'&&detail&&<Members detail={detail} onClose={closeDialog} onUpdated={()=>void loadDetail(detail.project.id)}/>}
-    {dialog==='profile'&&<Profile user={user} onClose={closeDialog} onSuccess={()=>{reset();setLoginMessage('密码已更新。请使用新密码重新登录。');}}/>}
+    {dialog==='profile'&&(isRAuth?<Modal title="账户与安全" description={`${user.name} · ${user.email}`} onClose={closeDialog}><p>此工作空间使用 R-Auth 登录。请在 R-Auth 账户中心管理凭据。</p></Modal>:<Profile user={user} onClose={closeDialog} onSuccess={()=>{reset();setLoginMessage('密码已更新。请使用新密码重新登录。');}}/>)}
     {dialog==='accounts'&&user.admin&&<Accounts onClose={closeDialog}/>}
   </div>;
 }

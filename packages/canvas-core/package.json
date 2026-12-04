@@ -1,0 +1,20 @@
+{
+  "name": "@r-design/canvas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Embeddable document and screen coordinate transforms used by R-Design.",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/camera.d.ts",
+      "import": "./dist/camera.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  }
+}

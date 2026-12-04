@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile, readFile, cp, rename } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, realpath, cp, rename } from 'node:fs/promises';
 import path from 'node:path';
 import type { ChangeSet, ChangeRequest, FilePatch } from '../../protocol/src/index.js';
 import { DocumentStore, DomainError, digest } from '../../document-core/src/index.js';
@@ -13,6 +13,26 @@ export class ChangeEngine {
   metadataFile(id:string){this.candidateRoot(id);return path.join(this.store.directory,'change-metadata',`${id}.json`);}
   async metadata(change:ChangeSet):Promise<Metadata> {return JSON.parse(await readFile(this.metadataFile(change.id),'utf8'));}
   find(id:string) {const change=this.store.changes.find(c=>c.id===id);if(!change)throw new DomainError('CHANGE_NOT_FOUND','变更不存在',404);return change;}
+
+  private async copySource(candidate: string) {
+    const root = await realpath(this.runtime.root);
+    const data = await realpath(this.store.directory);
+    if (root === data) throw new DomainError('CANDIDATE_STORAGE', '工程源码与数据需要使用不同目录', 400);
+    const excluded = new Set(['node_modules', '.git', '.rdesign', 'dist']);
+    const include = (source: string) => source !== data && !path.relative(root, source).split(path.sep).some(segment => excluded.has(segment));
+    async function copy(source: string, target: string) {
+      if (!include(source)) return;
+      if (data.startsWith(source + path.sep)) {
+        // Copy siblings separately because fs.cp rejects a destination beneath its source.
+        await mkdir(target, { recursive: true });
+        for (const name of await readdir(source)) await copy(path.join(source, name), path.join(target, name));
+        return;
+      }
+      await cp(source, target, { recursive: true, filter: include });
+    }
+    await copy(root, candidate);
+  }
+
   async prepare(request:ChangeRequest,owner='desktop') {
     const agentMode=(request as ChangeRequest&{executionMode?:string}).executionMode==='agent';
     if(!request.intent?.trim()||request.intent.length>2000||!request.properties||(!agentMode&&Object.keys(request.properties).length<1)||Object.keys(request.properties).length>20)throw new DomainError('INVALID_INTENT','请明确变更意图与受控属性',400);
@@ -21,7 +41,7 @@ export class ChangeEngine {
     if(request.annotationId) {const annotation=this.store.project.annotations.find(a=>a.id===request.annotationId);if(!annotation?.intent?.confirmedAt)throw new DomainError('INTENT_UNCONFIRMED','批注意图尚未确认',400);}
     const {entry}=await this.runtime.resolve(request.nodeId,request.sourceNodeId,request.version);const {after,mutations}=transform(entry,request.properties);if(!agentMode&&after===entry.source)throw new DomainError('EMPTY_CHANGE','属性没有改变',400);
     const patch:FilePatch={file:entry.binding.file,before:entry.source,after,beforeHash:digest(entry.source),afterHash:digest(after)};const change:ChangeSet={id:`change_${randomUUID()}`,projectId:this.store.project.id,operationId:request.operationId,expectedRevision:request.expectedRevision,status:'prepared',intent:request.intent,createdAt:new Date().toISOString(),baseCodeRevision:request.version.codeRevision,diffHash:digest(JSON.stringify([patch])),patches:[patch],evidence:[],annotationId:request.annotationId};
-    const candidate=this.candidateRoot(change.id);await mkdir(candidate,{recursive:true});await cp(this.runtime.root,candidate,{recursive:true,filter:source=>!path.relative(this.runtime.root,source).split(path.sep).some(segment=>['node_modules','.git','.rdesign','dist'].includes(segment))});await writeFile(path.join(candidate,patch.file),after);
+    const candidate=this.candidateRoot(change.id);await this.copySource(candidate);await writeFile(path.join(candidate,patch.file),after);
     await mkdir(path.join(this.store.directory,'change-metadata'),{recursive:true});await writeFile(this.metadataFile(change.id),JSON.stringify({sourceNodeId:request.sourceNodeId,file:patch.file,mutations,viewContext:await this.runtime.viewContext(request.sourceNodeId),kind:agentMode?'agent-pending':undefined,owner,executor:(request as ChangeRequest&{executor?:string}).executor==='host'?'host':'external-worker',candidateHash:await codeHash(candidate),candidateFiles:Object.fromEntries(await Promise.all((await trackedFiles(candidate)).map(async file=>[file,digest(await readFile(await safePath(candidate,file)))])))}));
     const baseline=path.join(this.store.directory,'baselines',change.id);await mkdir(baseline,{recursive:true});await writeFile(path.join(baseline,'source.json'),JSON.stringify({codeRevision:change.baseCodeRevision,files:change.patches.map(p=>({file:p.file,hash:p.beforeHash,content:p.before}))},null,2));
     this.store.changes.push(change);if(change.annotationId){const a=this.store.project.annotations.find(a=>a.id===change.annotationId)!;a.status='task-created';}return change;
@@ -58,7 +78,34 @@ export class ChangeEngine {
     this.store.project.codeRevision=await codeHash(this.runtime.root);this.store.project.scenarios.forEach(s=>s.status='stale');change.status='accepted';change.acceptedAt=new Date().toISOString();if(change.annotationId){const annotation=this.store.project.annotations.find(a=>a.id===change.annotationId);if(annotation)annotation.status='resolved';}return change;
   }
   async revert(id:string) {
-    const change=this.find(id);if(change.status!=='accepted')throw new DomainError('CHANGE_STATE','只能回退已接受的变更');const meta=await this.metadata(change);if(meta.kind==='agent'){const pending:Array<{file:string;content:string}>=[];for(const patch of change.patches){const file=await safePath(this.runtime.root,patch.file);const current=await readFile(file,'utf8');pending.push({file,content:reversePatch(patch,current)});}for(const item of pending)await this.atomicWrite(item.file,item.content);change.status='reverted';this.store.project.codeRevision=await codeHash(this.runtime.root);this.store.project.scenarios.forEach(s=>s.status='stale');return change;}const entries=(await indexSources(this.runtime.root)).get(meta.sourceNodeId);if(entries?.length!==1)throw new DomainError('REVERT_CONFLICT','当前目标源码映射不唯一');const requested=Object.fromEntries(meta.mutations.map(m=>[m.property,m.before]));const expected=Object.fromEntries(meta.mutations.map(m=>[m.property,m.after]));const {after}=transform(entries[0],requested,expected);await this.atomicWrite(await safePath(this.runtime.root,meta.file),after);change.status='reverted';this.store.project.codeRevision=await codeHash(this.runtime.root);this.store.project.scenarios.forEach(s=>s.status='stale');return change;
+    const change = this.find(id);
+    if (change.status !== 'accepted') throw new DomainError('CHANGE_STATE', '只能回退已接受的变更');
+    const meta = await this.metadata(change);
+    if (meta.kind === 'agent') {
+      const pending: Array<{ file: string; content: string }> = [];
+      for (const patch of change.patches) {
+        const file = await safePath(this.runtime.root, patch.file);
+        pending.push({ file, content: reversePatch(patch, await readFile(file, 'utf8')) });
+      }
+      for (const item of pending) await this.atomicWrite(item.file, item.content);
+    } else {
+      const entries = (await indexSources(this.runtime.root)).get(meta.sourceNodeId);
+      if (entries?.length !== 1 || entries[0].binding.file !== meta.file) throw new DomainError('REVERT_CONFLICT', '当前目标源码映射不唯一或已移出原文件');
+      const patch = change.patches.find(item => item.file === meta.file);
+      if (!patch) throw new DomainError('REVERT_CONFLICT', '缺少原文件的已接受补丁');
+      const entry = entries[0];
+      let reverted = patch.before;
+      if (entry.source !== patch.after) {
+        const requested = Object.fromEntries(meta.mutations.map(mutation => [mutation.property, mutation.before]));
+        const expected = Object.fromEntries(meta.mutations.map(mutation => [mutation.property, mutation.after]));
+        reverted = transform(entry, requested, expected).after;
+      }
+      await this.atomicWrite(await safePath(this.runtime.root, meta.file), reverted);
+    }
+    change.status = 'reverted';
+    this.store.project.codeRevision = await codeHash(this.runtime.root);
+    this.store.project.scenarios.forEach(scenario => scenario.status = 'stale');
+    return change;
   }
   discard(id:string) {const change=this.find(id);if(['accepted','reverted'].includes(change.status))throw new DomainError('CHANGE_STATE','已接受的变更须通过回退处理');change.status='discarded';return change;}
   private async atomicWrite(file:string,content:string) {const temporary=`${file}.${randomUUID()}.tmp`;await writeFile(temporary,content);await rename(temporary,file);}

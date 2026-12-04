@@ -5,9 +5,11 @@ import { isIP } from 'node:net';
 import path from 'node:path';
 import type { TeamRole, TeamUser } from '../../../packages/team-protocol/src/index';
 import { canonical, digest, hashPassword, TeamError, TeamStore, timestamp, verifyPassword } from './store';
+import type { TeamRAuth } from './r-auth';
 import * as validate from './validation';
 export interface TeamAppOptions {
   dataDirectory: string; publicOrigin: string; basePath?: string; staticDirectory?: string;
+  rAuth?: TeamRAuth;
   adminEmail?: string; adminPassword?: string; adminName?: string;
 }
 export function isLoopback(address: string) {
@@ -44,6 +46,8 @@ const sessionLifetime = 8 * 60 * 60 * 1000;
 export function createTeamApp(options: TeamAppOptions) {
   const publicOrigin = validatePublicOrigin(options.publicOrigin);
   const prefix = basePath(options.basePath);
+  const rAuth = options.rAuth;
+  if (rAuth && rAuth.origin !== publicOrigin.origin) throw new Error('R-Auth project kit origin must match the team service');
   if (options.staticDirectory) {
     const staticPath = path.resolve(options.staticDirectory); const dataPath = path.resolve(options.dataDirectory);
     const within = (root: string, candidate: string) => {
@@ -63,7 +67,13 @@ export function createTeamApp(options: TeamAppOptions) {
   const secure = publicOrigin.protocol === 'https:';
   const cookieOptions = { httpOnly: true, sameSite: 'strict' as const, secure, path: `${prefix}/`, maxAge: sessionLifetime };
   const dummySecret = hashPassword(randomBytes(32).toString('hex'));
+  const verifiedUsers = new WeakMap<Request, TeamUser>();
   function actor(req: Request) {
+    if (rAuth) {
+      const user = verifiedUsers.get(req);
+      if (!user) throw new TeamError('UNAUTHENTICATED', 'R-Auth sign in required', 401);
+      return user;
+    }
     const tokens = (req.headers.cookie ?? '').split(';').map(part => part.trim()).filter(part => part.startsWith('rd_team_session='));
     if (tokens.length !== 1 || !/^rd_team_session=[a-f0-9]{64}$/.test(tokens[0])) throw new TeamError('UNAUTHENTICATED', 'Sign in required', 401);
     return store.authenticate(tokens[0].slice('rd_team_session='.length));
@@ -87,6 +97,7 @@ export function createTeamApp(options: TeamAppOptions) {
     try {
       if (host && /^[A-Za-z0-9.\[\]:-]+$/.test(host)) matchesHost = new URL(`${publicOrigin.protocol}//${host}`).host.toLowerCase() === publicOrigin.host.toLowerCase();
     } catch { /* Rejected below. */ }
+    if (matchesHost && rAuth?.routes(req, res)) return;
     const documentNavigation = ['GET', 'HEAD'].includes(req.method) && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document';
     const publicPage = [prefix || '/', `${prefix}/`, `${prefix}/team`].includes(req.path) || req.path.startsWith(`${prefix}/team/`);
     const publicNavigation = documentNavigation && publicPage;
@@ -100,6 +111,31 @@ export function createTeamApp(options: TeamAppOptions) {
   api.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
   api.use(express.json({ limit: '16mb', strict: true, inflate: false }));
   api.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  api.get('/auth/providers', (_req, res) => {
+    const next = encodeURIComponent(`${prefix}/team`);
+    res.json({
+      password: !rAuth,
+      rAuth: rAuth ? `/_r-auth/login?next=${next}` : null,
+      device: rAuth?.mobile ? `/_r-auth/device?next=${next}` : null,
+    });
+  });
+  api.use(async (req, _res, next) => {
+    if (!rAuth) return next();
+    if (req.path === '/auth/login' || req.path === '/auth/password') {
+      throw new TeamError('PASSWORD_AUTH_DISABLED', 'Use the R-Auth account to sign in and manage credentials', 403);
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers.origin !== publicOrigin.origin) {
+      throw new TeamError('ORIGIN_FORBIDDEN', 'Request origin is not allowed', 403);
+    }
+    const identity = await rAuth.session(req).catch(() => {
+      throw new TeamError('R_AUTH_UNAVAILABLE', 'R-Auth session service is unavailable', 503);
+    });
+    const localId = identity?.issuer === rAuth.issuer ? rAuth.bindings.get(identity.subject) : undefined;
+    const row = localId ? store.get('SELECT id,email,name,admin FROM users WHERE id=?', localId) : undefined;
+    if (!row) throw new TeamError('UNAUTHENTICATED', 'R-Auth sign in with an assigned team account is required', 401);
+    verifiedUsers.set(req, store.user(row));
+    next();
+  });
   api.post('/auth/login', (req, res) => {
     const input = body(req); const accountEmail = validate.email(input.email);
     if (typeof input.password !== 'string' || input.password.length > 128) throw new TeamError('INVALID_INPUT', 'Password must be text of at most 128 characters');
@@ -133,9 +169,18 @@ export function createTeamApp(options: TeamAppOptions) {
     });
     res.cookie('rd_team_session', token, cookieOptions).json({ user });
   });
-  api.get('/auth/me', (req, res) => res.json({ user: actor(req) }));
-  api.post('/auth/logout', (req, res) => {
-    const user = actor(req); const token = cookieToken(req)!;
+  api.get('/auth/me', (req, res) => res.json({ user: actor(req), ...(rAuth ? { provider: 'r-auth' } : {}) }));
+  api.post('/auth/logout', async (req, res) => {
+    const user = actor(req);
+    if (rAuth) {
+      await rAuth.logoutSession(req).catch(() => {
+        throw new TeamError('R_AUTH_UNAVAILABLE', 'R-Auth session service is unavailable', 503);
+      });
+      store.audit(null, 'auth.logout', user.id, 'R-Auth session revoked', user.id);
+      res.json({});
+      return;
+    }
+    const token = cookieToken(req)!;
     store.transaction(() => { store.run('DELETE FROM sessions WHERE token_hash=?', digest(token)); store.audit(null, 'auth.logout', user.id, 'Session revoked', user.id); });
     res.clearCookie('rd_team_session', cookieOptions).json({});
   });

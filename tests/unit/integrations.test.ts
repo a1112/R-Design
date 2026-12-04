@@ -56,8 +56,8 @@ describe('explicit external provider boundaries',()=>{
 describe('MCP stdio contract over in-memory transports',()=>{
   it('launches the actual stdio server process and lists its tools',async()=>{
     const client=new Client({name:'stdio-probe',version:'1.0'});
-    const transport=new StdioClientTransport({command:process.execPath,args:[path.resolve('node_modules/tsx/dist/cli.mjs'),path.resolve('packages/mcp-server/src/index.ts')],stderr:'pipe'});
-    try {await client.connect(transport);expect((await client.listTools()).tools.map(t=>t.name)).toContain('rd_apply_change');}finally{await client.close();}
+    const transport=new StdioClientTransport({command:process.execPath,args:['--import','tsx',path.resolve('packages/mcp-server/src/index.ts')],stderr:'pipe'});
+    try {await client.connect(transport);const names=(await client.listTools()).tools.map(t=>t.name);expect(names).toHaveLength(13);expect(names).toContain('rd_apply_change');}finally{await client.close();}
   });
   it('lists all thirteen tools, keeps tokens out of results, and returns structured stale-target errors',async()=>{
     const snapshot={project:{id:'p1',name:'Test',revision:1,codeRevision:'base1',annotations:[],scenarios:[],assets:[],snapshots:[],designFrames:[]},frame:{id:'f1',runtimeSessionId:'s1',epoch:1,surfaceId:'surface1',codeRevision:'base1',treeRevision:1,viewportRevision:1,geometryRevision:1,width:1024,height:768,status:'live',nodes:[{runtimeNodeId:'n1',instanceKey:'i1',tag:'button',role:'button',text:'Start',bounds:{x:0,y:0,w:100,h:20},styles:{}}]},changes:[],capabilities:{capture:true,source:false},providerStatus:{agent:'unavailable',assets:'unavailable'},devices:[]};

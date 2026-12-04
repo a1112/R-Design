@@ -42,7 +42,7 @@ class RepositoryBindings(unittest.TestCase):
         config = json.loads((ROOT/'versioning.json').read_text(encoding='utf-8'))
         for unit, info in config['units'].items():
             with self.subTest(unit=unit), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
+                root = Path(temporary).resolve()
                 paths = fixture(root)
                 before = snapshot(root, paths)
                 manager = vm.Manager(root)
@@ -86,7 +86,7 @@ class RepositoryBindings(unittest.TestCase):
 
     def test_missing_source_and_invalid_manifest_fail_closed(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             paths = fixture(root)
             manager = vm.Manager(root)
             unit = next(iter(manager.config['units']))
@@ -97,7 +97,7 @@ class RepositoryBindings(unittest.TestCase):
 
     def test_mirror_drift_is_not_silently_repaired(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             paths = fixture(root)
             manager = vm.Manager(root)
             for unit, info in manager.config['units'].items():

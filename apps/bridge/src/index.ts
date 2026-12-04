@@ -17,6 +17,7 @@ import { createAssetProvider, type GeneratedAssetInput } from '../../../packages
 import { fileBoundary } from './vite-security.js';
 import { ProjectExecutionGate, assertAnnotationProject } from './project-context.js';
 import { ProjectWorkspace } from '../../../packages/project-workspace/src/index.js';
+import { mountCanvasControl } from './canvas-control.js';
 import { BrowserRuntime } from './runtime.js';
 import { Authenticator, requireBridgeRequest, requireLocalBootstrap, allowedRequest } from './security.js';
 const repoRoot=path.resolve(fileURLToPath(new URL('../../..',import.meta.url)));
@@ -44,6 +45,7 @@ let mode:Mode='observe';let lease:{owner:string;expiresAt:number}|null=null;let 
 function state():BridgeState {return {project:store.project,frame,changes:store.changes,capabilities:{capture:!!frame&&frame.status==='live',structure:!!frame?.nodes.length,source:frame?.status==='live'&&!!frame?.nodes.some(n=>n.binding?.reliability==='exact'),input:frame?.status==='live'&&runtime.status==='live',properties:frame?.status==='live'&&!!frame?.nodes.some(n=>n.binding?.editableProperties.length),agent:agent.status().startsWith('configured:'),assets:assets.status().startsWith('configured:')},providerStatus:{agent:agent.status(),assets:assets.status()},devices:auth.publicDevices(store.project.id)};}
 const app=express();app.disable('x-powered-by');app.use((request,response,next)=>{try{requireBridgeRequest(request,networkPolicy);next();}catch(error){next(error);}});app.use('/api',express.json({limit:'24mb'}));
 app.use('/api',(request,response,next)=>{try{requireBridgeRequest(request,networkPolicy);response.setHeader('Cache-Control','no-store');response.setHeader('X-Content-Type-Options','nosniff');if(request.path==='/bootstrap'&&request.method==='GET'){requireLocalBootstrap(request,port);return next();}if(request.path==='/pairing/redeem'&&request.method==='POST')return next();response.locals.owner=auth.authenticate(request);if(!request.path.startsWith('/projects'))auth.assertProject(response.locals.owner,store.project.id);next();}catch(error){next(error);}});
+mountCanvasControl(app);
 app.get('/api/bootstrap',(_request,response)=>response.json({token:auth.token,projectId:store.project.id,protocolVersion:'1.0'}));
 app.get('/api/state',(_request,response)=>response.json(state()));
 app.get('/api/health',(_request,response)=>response.json({ready:!!frame,status:startupError??'live',runtimeSessionId:frame?.runtimeSessionId,codeRevision:store.project.codeRevision,storage:store.health}));
@@ -100,6 +102,10 @@ app.get('/api/agent/runs/:id',route(async(request,response)=>{const run=await ge
 app.post('/api/agent/runs/:id/cancel',route(async(request,response)=>{const result=await write(request,()=>agentSerial(String(request.params.id),()=>agent.cancel(String(request.params.id))));response.json(result);broadcast();}));
 // The preview uses a different loopback origin; it never receives Bridge credentials.
 app.use('/api',(_request,_response,next)=>next(new DomainError('NOT_FOUND','接口不存在',404)));
+app.get('/workbench-offline.js', (_request, response) => {
+  response.set({ 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+  response.sendFile(path.join(repoRoot, 'apps/workbench-web/offline-worker.js'));
+});
 const workbench=await createViteServer({configFile:path.join(repoRoot,'apps/workbench-web/vite.config.ts'),cacheDir:path.join(repoRoot,`node_modules/.vite/workbench-${port}`),publicDir:false,plugins:[fileBoundary({root:path.join(repoRoot,'apps/workbench-web'),allow:[path.join(repoRoot,'apps/workbench-web'),path.join(repoRoot,'packages/canvas-core'),path.join(repoRoot,'packages/annotation-core'),path.join(repoRoot,'packages/protocol'),path.join(repoRoot,'node_modules')],privateRoots:[rootDataDirectory]})],server:{middlewareMode:true,hmr:{server:http,path:'/__rdesign_hmr'},allowedHosts:publicOrigin?[new URL(publicOrigin).hostname]:undefined,fs:{strict:true,allow:[path.join(repoRoot,'apps/workbench-web'),path.join(repoRoot,'packages/canvas-core'),path.join(repoRoot,'packages/annotation-core'),path.join(repoRoot,'packages/protocol'),path.join(repoRoot,'node_modules')],deny:['**/.git/**','**/.rdesign/**','**/.env','**/.env.*','**/*.{crt,pem,key}',path.join(rootDataDirectory,'**')]}},appType:'spa'});app.use(workbench.middlewares);
 app.use((error:Error&{code?:string;status?:number;retryable?:boolean},_request:Request,response:Response,_next:NextFunction)=>{response.status(error.status??(error.code?400:500)).json({error:{code:error.code??'INTERNAL_ERROR',message:error.message,retryable:error.retryable??false}});});
 await new Promise<void>(resolve=>http.listen(port,host,resolve));console.log(`R-Design 工作台 ${tls?'https':'http'}://${host}:${port} · 预览实例 http://127.0.0.1:${fixturePort}`);

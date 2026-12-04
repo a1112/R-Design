@@ -20,3 +20,11 @@ it('keeps completed side effects fenced after receipt save failure and never rep
 it('refuses new mutations while completed receipts cannot be flushed',async()=>{
   const db=await store();const originalSave=db.save.bind(db);let saves=0,delivered=0;db.save=async()=>{saves++;if(saves>=2)throw new Error('unavailable');await originalSave();};const base={projectId:db.project.id,expectedRevision:1};await expect(db.write({...base,operationId:'operation-alpha'},'one',()=>{delivered++;})).rejects.toMatchObject({code:'STORE_SAVE_FAILED'});await expect(db.write({...base,expectedRevision:2,operationId:'operation-bravo'},'two',()=>{delivered++;})).rejects.toMatchObject({code:'STORE_SAVE_FAILED'});expect(delivered).toBe(1);
 });
+
+it.each(['constructor', '__proto__'])('persists and replays an allowed receipt identifier %s', async operationId => {
+  const db = await store();
+  const envelope = { projectId: db.project.id, expectedRevision: db.project.revision, operationId };
+  expect(await db.write(envelope, 'save', () => 'saved')).toBe('saved');
+  const reopened = await new DocumentStore(db.directory).load('code-v1');
+  expect(await reopened.write(envelope, 'save', () => 'unexpected repeat')).toBe('saved');
+});
