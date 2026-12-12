@@ -1,0 +1,408 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "R-Design Bridge control",
+    "version": "2.1.0",
+    "description": "Authorized local Bridge control. Existing canvas operations and persisted frozen review board reads."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:4310",
+      "description": "Set the base URL to the authorized Bridge, using its configured HTTPS origin when applicable."
+    }
+  ],
+  "security": [
+    {
+      "productBearer": []
+    }
+  ],
+  "paths": {
+    "/api/interop/v2/canvas/world-to-screen": {
+      "post": {
+        "operationId": "worldToScreen",
+        "summary": "Transform a document point to screen coordinates",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasTransform"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Point"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Product authorization, validation or availability error"
+          }
+        }
+      }
+    },
+    "/api/interop/v2/canvas/screen-to-world": {
+      "post": {
+        "operationId": "screenToWorld",
+        "summary": "Transform a screen point to document coordinates",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasTransform"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Point"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Product authorization, validation or availability error"
+          }
+        }
+      }
+    },
+    "/api/interop/v2/projects/{projectId}/review-boards/{boardId}": {
+      "get": {
+        "operationId": "readReviewBoard",
+        "summary": "Read a saved frozen board without opening its project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Frozen review evidence",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewBoard"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "AUTH_REQUIRED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BridgeError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "PROJECT_SCOPE, ORIGIN_FORBIDDEN or PROJECT_PATH_FORBIDDEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BridgeError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "PROJECT_NOT_FOUND or REVIEW_BOARD_NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BridgeError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PROJECT_DOCUMENT_MISSING or PROJECT_MANIFEST_MISMATCH",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BridgeError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "REVIEW_BOARD_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BridgeError"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/BridgeError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "productBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "Point": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y"
+        ],
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "Camera": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y",
+          "zoom"
+        ],
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "zoom": {
+            "type": "number",
+            "format": "double",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          }
+        }
+      },
+      "CanvasTransform": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "camera",
+          "point"
+        ],
+        "properties": {
+          "camera": {
+            "$ref": "#/components/schemas/Camera"
+          },
+          "point": {
+            "$ref": "#/components/schemas/Point"
+          }
+        }
+      },
+      "ReviewBoard": {
+        "type": "object",
+        "required": [
+          "format",
+          "schemaVersion",
+          "project",
+          "board"
+        ],
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "rdesign.review-board"
+            ]
+          },
+          "schemaVersion": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "project": {
+            "type": "object",
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "board": {
+            "type": "object",
+            "required": [
+              "id",
+              "capturedAt",
+              "codeRevision",
+              "width",
+              "height",
+              "title",
+              "summary",
+              "imageDataUrl",
+              "layers"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "capturedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "codeRevision": {
+                "type": "string"
+              },
+              "width": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "title": {
+                "type": "string"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "imageDataUrl": {
+                "type": "string",
+                "description": "PNG data URL for the saved board."
+              },
+              "layers": {
+                "type": "array",
+                "maxItems": 500,
+                "items": {
+                  "$ref": "#/components/schemas/ReviewLayer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ReviewLayer": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "bounds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "bounds": {
+            "type": "object",
+            "required": [
+              "x",
+              "y",
+              "w",
+              "h"
+            ],
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "w": {
+                "type": "number"
+              },
+              "h": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      },
+      "BridgeError": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message",
+              "retryable"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "BridgeError": {
+        "description": "Bridge error",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/BridgeError"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { chmodSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import type { TeamActivity, TeamComment, TeamMember, TeamProject, TeamProjectDetail, TeamRole, TeamUser, TeamVersion } from '../../../packages/team-protocol/src/index';
+import type { TeamActivity, TeamComment, TeamMember, TeamProject, TeamProjectDetail, TeamRole, TeamUser, TeamVersion, TeamVersionReview } from '../../../packages/team-protocol/src/index';
 
 export class TeamError extends Error {
   constructor(public code: string, message: string, public status = 400) { super(message); }
@@ -225,6 +225,11 @@ export class TeamStore {
       id: String(row.id), action: String(row.action), subjectId: String(row.subject_id), detail: String(row.detail), createdAt: String(row.created_at), actor: this.userById(String(row.actor_id)),
     }));
     return { project, members, versions, comments, activity };
+  }
+  review(projectId: string, versionId: string, actorId: string): TeamVersionReview {
+    const role = this.role(projectId, actorId);
+    const name = String(this.get('SELECT name FROM projects WHERE id=?', projectId)!.name);
+    return { project: { id: projectId, name, role }, version: this.version(this.versionRow(projectId, versionId)) };
   }
   checkRevision(row: Row, expectedHash: string) {
     if (row.content_hash !== expectedHash) throw new TeamError('HASH_CONFLICT', 'Design hash changed; reload before continuing', 409);

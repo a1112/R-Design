@@ -1,0 +1,14 @@
+* { box-sizing: border-box; }
+body { margin: 0; }
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+button:disabled { cursor: not-allowed; }
+button svg { flex-shrink: 0; }

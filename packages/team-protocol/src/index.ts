@@ -27,6 +27,10 @@ export interface TeamProjectDetail {
   project: TeamProject; members: TeamMember[]; versions: TeamVersion[];
   comments: TeamComment[]; activity: TeamActivity[];
 }
+export interface TeamVersionReview {
+  project: Pick<TeamProject, 'id' | 'name' | 'role'>;
+  version: TeamVersion;
+}
 export interface CreateTeamVersion {
   operationId: string; title: string; summary: string; imageDataUrl: string; sourceUrl?: string;
   layers?: TeamLayer[]; diff?: string; evidence?: TeamEvidence[];

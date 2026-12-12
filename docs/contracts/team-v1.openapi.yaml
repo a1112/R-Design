@@ -1,0 +1,338 @@
+openapi: 3.0.3
+info:
+  title: R-Design Team review
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:4315
+    description: Choose the authorized Team origin and include its configured base path.
+security:
+  - teamSession: []
+paths:
+  /api/team/auth/login:
+    post:
+      operationId: loginTeamAccount
+      summary: Sign in with a local-mode Team account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: Authenticated Team account
+          headers:
+            Set-Cookie:
+              description: HttpOnly Team session cookie with the service's configured base path
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user: { $ref: '#/components/schemas/TeamUser' }
+        default: { $ref: '#/components/responses/TeamError' }
+  /api/team/v1/projects:
+    get:
+      operationId: listTeamProjects
+      summary: List projects in which the signed-in account has membership
+      responses:
+        '200':
+          description: Authorized project catalog
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [projects]
+                properties:
+                  projects: { type: array, items: { $ref: '#/components/schemas/TeamProject' } }
+        default: { $ref: '#/components/responses/TeamError' }
+    post:
+      operationId: createTeamProject
+      summary: Create a project with the signed-in account as owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/Operation'
+                - type: object
+                  required: [name]
+                  properties:
+                    name: { type: string, maxLength: 160 }
+                    description: { type: string, maxLength: 6000 }
+      responses:
+        '201':
+          description: Created project or original operation receipt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project]
+                properties:
+                  project: { $ref: '#/components/schemas/TeamProject' }
+        default: { $ref: '#/components/responses/TeamError' }
+  /api/team/v1/projects/{projectId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    get:
+      operationId: readTeamProject
+      summary: Read the workspace and its design review history
+      responses:
+        '200':
+          description: Project detail for a member
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamProjectDetail' }
+        default: { $ref: '#/components/responses/TeamError' }
+  /api/team/v1/projects/{projectId}/versions:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+    post:
+      operationId: publishTeamVersion
+      summary: Publish an immutable board version as owner or designer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishVersion' }
+      responses:
+        '201': { $ref: '#/components/responses/VersionResult' }
+        default: { $ref: '#/components/responses/TeamError' }
+  /api/team/v1/projects/{projectId}/versions/{versionId}:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/VersionId'
+    get:
+      operationId: readTeamVersionReview
+      summary: Read a member's exact project, board, review state and hash
+      responses:
+        '200':
+          description: Selected version and project identity
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project, version]
+                properties:
+                  project: { $ref: '#/components/schemas/ProjectIdentity' }
+                  version: { $ref: '#/components/schemas/TeamVersion' }
+        default: { $ref: '#/components/responses/TeamError' }
+  /api/team/v1/projects/{projectId}/versions/{versionId}/submit:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/VersionId'
+    post:
+      operationId: submitTeamVersionReview
+      summary: Submit the latest draft and its exact hash as owner or designer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewMutation' }
+      responses:
+        '200': { $ref: '#/components/responses/VersionResult' }
+        default: { $ref: '#/components/responses/TeamError' }
+  /api/team/v1/projects/{projectId}/versions/{versionId}/decision:
+    parameters:
+      - $ref: '#/components/parameters/ProjectId'
+      - $ref: '#/components/parameters/VersionId'
+    post:
+      operationId: decideTeamVersionReview
+      summary: Decide the latest submitted hash as an independent owner or reviewer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ReviewMutation'
+                - type: object
+                  required: [decision]
+                  properties:
+                    decision: { type: string, enum: [approved, changes_requested] }
+                    note: { type: string, maxLength: 6000, description: Required for changes_requested. }
+      responses:
+        '200': { $ref: '#/components/responses/VersionResult' }
+        default: { $ref: '#/components/responses/TeamError' }
+components:
+  securitySchemes:
+    teamSession:
+      type: apiKey
+      in: cookie
+      name: rd_team_session
+      description: Local-password Team session. R-Auth installations use their existing same-origin project session, verified before Team membership.
+  parameters:
+    ProjectId: { in: path, name: projectId, required: true, schema: { type: string } }
+    VersionId: { in: path, name: versionId, required: true, schema: { type: string } }
+  responses:
+    VersionResult:
+      description: Version or the original operation receipt
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [version]
+            properties:
+              version: { $ref: '#/components/schemas/TeamVersion' }
+    TeamError:
+      description: Product authentication, membership, input or review-state error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+  schemas:
+    TeamUser:
+      type: object
+      required: [id, email, name, admin]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        name: { type: string }
+        admin: { type: boolean }
+    Role: { type: string, enum: [owner, designer, reviewer, viewer] }
+    ProjectIdentity:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+    TeamProject:
+      allOf:
+        - $ref: '#/components/schemas/ProjectIdentity'
+        - type: object
+          required: [description, updatedAt, versionCount, pendingCount]
+          properties:
+            description: { type: string }
+            updatedAt: { type: string, format: date-time }
+            versionCount: { type: integer }
+            pendingCount: { type: integer }
+            latestVersion: { $ref: '#/components/schemas/TeamVersion' }
+    TeamProjectDetail:
+      type: object
+      required: [project, members, versions, comments, activity]
+      properties:
+        project: { $ref: '#/components/schemas/TeamProject' }
+        versions: { type: array, items: { $ref: '#/components/schemas/TeamVersion' } }
+        members:
+          type: array
+          items:
+            type: object
+            required: [user, role]
+            properties:
+              user: { $ref: '#/components/schemas/TeamUser' }
+              role: { $ref: '#/components/schemas/Role' }
+        comments:
+          type: array
+          items:
+            type: object
+            required: [id, versionId, text, createdAt, author]
+            properties:
+              id: { type: string }
+              versionId: { type: string }
+              text: { type: string }
+              createdAt: { type: string, format: date-time }
+              author: { $ref: '#/components/schemas/TeamUser' }
+              anchor:
+                type: object
+                required: [x, y]
+                properties:
+                  x: { type: number, minimum: 0, maximum: 1 }
+                  y: { type: number, minimum: 0, maximum: 1 }
+        activity:
+          type: array
+          items:
+            type: object
+            required: [id, action, subjectId, detail, createdAt, actor]
+            properties:
+              id: { type: string }
+              action: { type: string }
+              subjectId: { type: string }
+              detail: { type: string }
+              createdAt: { type: string, format: date-time }
+              actor: { $ref: '#/components/schemas/TeamUser' }
+    Layer:
+      type: object
+      required: [id, name, bounds]
+      properties:
+        id: { type: string, maxLength: 160 }
+        name: { type: string, maxLength: 160 }
+        bounds:
+          type: object
+          required: [x, y, w, h]
+          properties:
+            x: { type: number }
+            y: { type: number }
+            w: { type: number, minimum: 0 }
+            h: { type: number, minimum: 0 }
+    Evidence:
+      type: object
+      required: [name, passed, detail]
+      properties:
+        name: { type: string, maxLength: 160 }
+        passed: { type: boolean }
+        detail: { type: string, maxLength: 6000 }
+    VersionContent:
+      type: object
+      required: [title, imageDataUrl]
+      properties:
+        title: { type: string, maxLength: 160 }
+        summary: { type: string, maxLength: 6000 }
+        imageDataUrl: { type: string, description: A nonanimated PNG, JPEG or WebP data URL up to 10 MiB decoded. }
+        sourceUrl: { type: string, format: uri, description: HTTPS link without embedded credentials. }
+        layers: { type: array, maxItems: 1000, items: { $ref: '#/components/schemas/Layer' } }
+        diff: { type: string, maxLength: 60000 }
+        evidence: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/Evidence' } }
+    TeamVersion:
+      allOf:
+        - $ref: '#/components/schemas/VersionContent'
+        - type: object
+          required: [id, projectId, number, width, height, summary, layers, diff, evidence, contentHash, status, createdAt, createdBy]
+          properties:
+            id: { type: string }
+            projectId: { type: string }
+            number: { type: integer, minimum: 1 }
+            width: { type: integer, minimum: 1 }
+            height: { type: integer, minimum: 1 }
+            contentHash: { $ref: '#/components/schemas/Hash' }
+            status: { type: string, enum: [draft, in_review, approved, changes_requested] }
+            createdAt: { type: string, format: date-time }
+            createdBy: { $ref: '#/components/schemas/TeamUser' }
+            submittedAt: { type: string, format: date-time }
+            submittedBy: { $ref: '#/components/schemas/TeamUser' }
+            decidedAt: { type: string, format: date-time }
+            decidedBy: { $ref: '#/components/schemas/TeamUser' }
+            decisionNote: { type: string }
+    Operation:
+      type: object
+      required: [operationId]
+      properties:
+        operationId: { type: string, pattern: '^[A-Za-z0-9_-]{8,128}$' }
+    PublishVersion:
+      allOf:
+        - $ref: '#/components/schemas/Operation'
+        - $ref: '#/components/schemas/VersionContent'
+    ReviewMutation:
+      allOf:
+        - $ref: '#/components/schemas/Operation'
+        - type: object
+          required: [expectedHash]
+          properties:
+            expectedHash: { $ref: '#/components/schemas/Hash' }
+    Hash: { type: string, pattern: '^[a-f0-9]{64}$' }

@@ -6,6 +6,8 @@
 
 团队服务行为验证运行 `npx vitest run tests/protocol/team-server.test.ts`；构建后运行 `npm run test:team:e2e` 完整验证双方登录、上传、评论、独立审批和追溯。浏览器测试使用独立临时数据库及测试账户。
 
+冻结画板和团队评审提供版本化接口、独立 Node 消费示例及无桌面 IPC 的便携评审入口。 [画板与评审接入](docs/review-integration.md)
+
 现有 React 前端可通过 [工程生成与预检工具](docs/engineering-bundles.md) 制作完整便携工程；支持范围、配置样例和运行验收要求见该文档。
 
 面向桌面与 iPad 的实时 UI 设计工作台。真实运行实例提供画面与结构，源码提供长期实现，批注表达设计意图，候选变更保存代码与验证证据。

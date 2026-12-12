@@ -24,6 +24,15 @@ export function createProject(codeRevision: string): Project {
       { id: 'settings', name: '设置弹窗', route: '/', viewport: {width: 1200, height: 820}, steps: [{action:'click',target:'settings-button'}], readySelector: '[data-rdesign-id="settings-modal"]', dependencies: ['src/main.tsx'], status: 'unverified' },
     ] };
 }
+async function readDocument(directory: string): Promise<Stored> {
+  const file = path.join(directory, 'project.json');
+  if ((await lstat(directory)).isSymbolicLink() || (await lstat(file)).isSymbolicLink()) {
+    throw new DomainError('PROJECT_PATH_FORBIDDEN', '工程文档不允许符号链接', 403);
+  }
+  const document = JSON.parse(await readFile(file, 'utf8'));
+  if (document.schemaVersion !== 1) throw new Error('不支持的项目格式');
+  return document;
+}
 export class DocumentStore {
   private state!: Stored;
   private queue: Promise<unknown> = Promise.resolve();private dirty=false;
@@ -31,10 +40,10 @@ export class DocumentStore {
   get project() { return this.state.project; }
   get changes() { return this.state.changes; }
   get health(){return {writable:!this.dirty,pendingOperations:Object.entries(this.state.operations).filter(([,op])=>op.status==='pending').map(([id])=>id)};}
+  static async readProject(directory: string): Promise<Project> { return (await readDocument(directory)).project; }
   async load(codeRevision: string) {
-    await mkdir(this.directory, {recursive: true});if((await lstat(this.directory)).isSymbolicLink())throw new DomainError('PROJECT_PATH_FORBIDDEN','工程文档目录不允许符号链接',403);
-    try{if((await lstat(path.join(this.directory,'project.json'))).isSymbolicLink())throw new DomainError('PROJECT_PATH_FORBIDDEN','工程文档不允许符号链接',403);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
-    try { this.state = JSON.parse(await readFile(path.join(this.directory, 'project.json'),'utf8')); if (this.state.schemaVersion !== 1) throw new Error('不支持的项目格式'); }
+    await mkdir(this.directory, {recursive: true});
+    try { this.state = await readDocument(this.directory); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; this.state = {schemaVersion:1,project:createProject(codeRevision),changes:[],operations:{}}; await this.save(); }
     if (this.project.codeRevision !== codeRevision) { this.project.codeRevision = codeRevision; this.project.scenarios.forEach(s => s.status = 'stale'); await this.save(); }
     for (const change of this.changes) if (change.status === 'verifying') { change.status = 'failed'; change.error = '验证被服务重启中断，可重新验证'; }

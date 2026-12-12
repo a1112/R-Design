@@ -42,6 +42,7 @@ function basePath(value = '') {
 function body(req: Request) { return validate.object(req.body); }
 function administrator(actor: TeamUser) { if (!actor.admin) throw new TeamError('FORBIDDEN', 'Administrator role required', 403); }
 const sessionLifetime = 8 * 60 * 60 * 1000;
+const versionedProject = (route: string) => [route, `/v1${route}`];
 
 export function createTeamApp(options: TeamAppOptions) {
   const publicOrigin = validatePublicOrigin(options.publicOrigin);
@@ -85,7 +86,9 @@ export function createTeamApp(options: TeamAppOptions) {
   function send<T>(res: Response, result: { status: number; data: T }) { res.status(result.status).json(result.data); }
   function write<T>(req: Request, res: Response, status: number, authorize: (user: TeamUser) => void, mutate: (user: TeamUser) => T) {
     const user = actor(req); const input = body(req); const operationId = validate.operationId(input.operationId);
-    send(res, store.write(user, operationId, `${req.method} ${req.path}`, input, status, () => authorize(user), () => mutate(user)));
+    // Legacy and v1 URLs replay the same stored operation receipt.
+    const route = req.path.replace(/^\/v1(?=\/projects(?:\/|$))/i, '');
+    send(res, store.write(user, operationId, `${req.method} ${route}`, input, status, () => authorize(user), () => mutate(user)));
   }
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin',
@@ -204,19 +207,23 @@ export function createTeamApp(options: TeamAppOptions) {
     const input = body(req); const created = store.addUser(validate.email(input.email), validate.text(input.name, 'Name', 160, true), validate.password(input.password));
     store.audit(null, 'user.created', created.id, `Account ${created.email} created`, user.id); return { user: created };
   }));
-  api.get('/projects', (req, res) => {
+  api.get(versionedProject('/projects'), (req, res) => {
     const user = actor(req);
     res.json({ projects: store.all(`SELECT projects.id FROM projects JOIN memberships ON memberships.project_id=projects.id
       WHERE memberships.user_id=? ORDER BY projects.updated_at DESC,projects.id`, user.id).map(row => store.project(String(row.id), user.id)) });
   });
-  api.post('/projects', (req, res) => write(req, res, 201, () => {}, user => {
+  api.post(versionedProject('/projects'), (req, res) => write(req, res, 201, () => {}, user => {
     const input = body(req); const id = randomUUID(); const now = timestamp();
     const name = validate.text(input.name, 'Project name', 160, true); const description = validate.text(input.description ?? '', 'Project description', 6000);
     store.run('INSERT INTO projects(id,name,description,created_at,updated_at) VALUES(?,?,?,?,?)', id, name, description, now, now);
     store.run('INSERT INTO memberships(project_id,user_id,role) VALUES(?,?,?)', id, user.id, 'owner');
     store.audit(id, 'project.created', id, `Project ${name} created`, user.id); return { project: store.project(id, user.id) };
   }));
-  api.get('/projects/:id', (req, res) => { const user = actor(req); res.json(store.detail(String(req.params.id), user.id)); });
+  api.get(versionedProject('/projects/:id'), (req, res) => { const user = actor(req); res.json(store.detail(String(req.params.id), user.id)); });
+  api.get('/v1/projects/:id/versions/:versionId', (req, res) => {
+    const user = actor(req);
+    res.json(store.review(String(req.params.id), String(req.params.versionId), user.id));
+  });
   api.post('/projects/:id/members', (req, res) => {
     const projectId = String(req.params.id);
     write(req, res, 200, user => { store.role(projectId, user.id, ['owner']); }, user => {
@@ -232,7 +239,7 @@ export function createTeamApp(options: TeamAppOptions) {
       return { member: { user: member, role } };
     });
   });
-  api.post('/projects/:id/versions', (req, res) => {
+  api.post(versionedProject('/projects/:id/versions'), (req, res) => {
     const projectId = String(req.params.id);
     write(req, res, 201, user => { store.role(projectId, user.id, ['owner', 'designer']); }, user => {
       const value = validate.versionInput(req.body); const id = randomUUID();
@@ -246,7 +253,7 @@ export function createTeamApp(options: TeamAppOptions) {
       return { version: store.version(store.versionRow(projectId, id)) };
     });
   });
-  api.post('/projects/:id/versions/:versionId/submit', (req, res) => {
+  api.post(versionedProject('/projects/:id/versions/:versionId/submit'), (req, res) => {
     const projectId = String(req.params.id), versionId = String(req.params.versionId);
     write(req, res, 200, user => { store.role(projectId, user.id, ['owner', 'designer']); store.versionRow(projectId, versionId); }, user => {
       const row = store.versionRow(projectId, versionId); store.checkRevision(row, validate.expectedHash(body(req).expectedHash));
@@ -256,7 +263,7 @@ export function createTeamApp(options: TeamAppOptions) {
       return { version: store.version(store.versionRow(projectId, versionId)) };
     });
   });
-  api.post('/projects/:id/versions/:versionId/decision', (req, res) => {
+  api.post(versionedProject('/projects/:id/versions/:versionId/decision'), (req, res) => {
     const projectId = String(req.params.id), versionId = String(req.params.versionId);
     write(req, res, 200, user => {
       store.role(projectId, user.id, ['owner', 'reviewer']); const row = store.versionRow(projectId, versionId);

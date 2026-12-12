@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "tsx apps/bridge/src/index.ts",
     "build": "tsc --noEmit && vite build --config apps/workbench-web/vite.config.ts",
+    "build:review": "vite build --config apps/review-web/vite.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",

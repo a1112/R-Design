@@ -4,6 +4,7 @@ import type { Annotation, Asset, Bounds, BridgeState, ChangeSet, Mode, ObservedN
 import { InfiniteCanvas, type CanvasNavigation } from './InfiniteCanvas';
 import { versionOf, type Camera } from '../../../packages/canvas-core/src/index';
 import { sameRuntime, sameTargetVersion } from '../../../packages/protocol/src/index';
+import { reviewBoardPath, type ReviewBoard } from '../../../packages/team-protocol/src/review-board.js';
 import { acknowledgeAnnotation } from './annotationStorage';
 import { useAnnotationDraft } from './useAnnotationDraft';
 import { projectStorageKey, readBrowserKey } from './projectStorage';
@@ -269,7 +270,11 @@ export function Workbench({projectId,projectName,linked=false,prepareConnection,
     const dataUrl=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=reject;reader.readAsDataURL(file);});
     await run('asset',async()=>{await write('/assets/import',{name:file.name,dataUrl});await refresh();setTab('assets');message('参考图已保存，来源与哈希可追溯');});
   }
-  async function exportProject(){await run('export',async()=>{const p=await api<Project>('/export');const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='rdesign-project.json';a.click();URL.revokeObjectURL(url);});}
+  async function exportProject(){await run('export',async()=>downloadJson(await api<Project>('/export'),'rdesign-project.json'));}
+  async function exportReviewBoard(boardId:string){await run('export-review-board',async()=>{
+    const document=await api<ReviewBoard>(reviewBoardPath(projectId,boardId));
+    downloadJson(document,'board.rdesign-review.json');
+  });}
   async function importProject(file:File){await run('import',async()=>{const doc=JSON.parse(await file.text());await write('/import',{document:doc});await refresh();message('项目文档已导入');});}
   function editProperty(key:string,value:string){setProperties(p=>({...p,[key]:value}));setChangedProps(p=>new Set([...p,key]));setUnderstanding(false);}
   const boardWidth=reference?referenceSize.width:localDesign?780:frame?.width||1200;
@@ -317,7 +322,7 @@ export function Workbench({projectId,projectName,linked=false,prepareConnection,
         <div className="sidebar-bottom"><div className="project-progress"><ShieldCheck size={16}/><span>{serverState?<>文档版本 <strong>v{state.project.revision}</strong></>:'本机批注'}</span>{serverState&&<span className="saved-dot"/>}</div><div className="sidebar-actions"><button disabled={!connected} onClick={()=>void exportProject()}><ArrowDownToLine size={14}/>导出</button><button disabled={!connected} onClick={()=>importRef.current?.click()}><FolderOpen size={14}/>导入</button><button onClick={()=>{setDrawer(v=>!v);setInspector('tasks');}}><History size={14}/>历史</button></div></div>
       </aside>
       <main className="canvas-area">
-        <div className="canvas-header canvas-contextbar"><div><span className="breadcrumb">{reference?'参考素材':localDesign?'设计画板':state.project.name+' / '+livePageName}</span><h1>{reference?.name||(localDesign?'无标题设计稿':shownSnapshot?.kind==='candidate'?'候选验证快照':shownSnapshot?'冻结快照':livePageName)}<span className={'frame-type '+(!connected&&isLive?'stale':'')}>{reference?'REFERENCE':localDesign?'DESIGN':shownSnapshot?.kind==='candidate'?'CANDIDATE':shownSnapshot?'SNAPSHOT':'LIVE CANVAS'}</span></h1></div><div className="canvas-header-actions"><button title="保存快照" data-testid="freeze-frame" onClick={()=>void freeze()} disabled={!!busy||!connected}><FileImage size={16}/></button><button title="查看变更" onClick={()=>setDrawer(v=>!v)}><Code2 size={17}/></button><button className="mobile-only" onClick={()=>setInspectorOpen(v=>!v)} title="属性面板"><Settings2 size={17}/></button></div></div>
+        <div className="canvas-header canvas-contextbar"><div><span className="breadcrumb">{reference?'参考素材':localDesign?'设计画板':state.project.name+' / '+livePageName}</span><h1>{reference?.name||(localDesign?'无标题设计稿':shownSnapshot?.kind==='candidate'?'候选验证快照':shownSnapshot?'冻结快照':livePageName)}<span className={'frame-type '+(!connected&&isLive?'stale':'')}>{reference?'REFERENCE':localDesign?'DESIGN':shownSnapshot?.kind==='candidate'?'CANDIDATE':shownSnapshot?'SNAPSHOT':'LIVE CANVAS'}</span></h1></div><div className="canvas-header-actions"><button title="保存快照" data-testid="freeze-frame" onClick={()=>void freeze()} disabled={!!busy||!connected}><FileImage size={16}/></button>{shownSnapshot&&!reference&&!localDesign&&!compare&&state.project.snapshots.some(item=>item.id===shownSnapshot.id)&&<button title="导出评审画板" aria-label="导出评审画板" data-testid="export-review-board" disabled={!!busy||!connected} onClick={()=>void exportReviewBoard(shownSnapshot.id)}><ArrowDownToLine size={16}/></button>}<button title="查看变更" onClick={()=>setDrawer(v=>!v)}><Code2 size={17}/></button><button className="mobile-only" onClick={()=>setInspectorOpen(v=>!v)} title="属性面板"><Settings2 size={17}/></button></div></div>
         <div className="canvas-subbar"><span className="runtime-fact"><span className={'state-dot '+(connected?'':'stale')}/>{shownSnapshot?statusNames[shownSnapshot.status]:connected?statusNames[live?.status||'live']:'离线 · 输入停用'}</span><span className="subbar-divider"/><span>{frame?`${frame.width} × ${frame.height}`:'无可用画面'}</span><span className="subbar-divider"/><GitBranch size={12}/><span>{frame?short(frame.codeRevision):'—'}</span><div className="flex-fill"/>{shownSnapshot&&connected&&<button onClick={returnLive}><Radio size={13}/>回到实时</button>}<button disabled={!connected} onClick={()=>void run('viewport',async()=>{await write('/viewport',{width:1100,height:740});setActive(null);})}><Monitor size={13}/>桌面</button><button disabled={!connected} onClick={()=>void run('viewport',async()=>{await write('/viewport',{width:390,height:844});setActive(null);})}><Smartphone size={13}/>窄屏</button></div>
         <InfiniteCanvas ref={canvasNavigationRef} bounds={worldBounds} contentKey={canvasContentKey} hand={handTool} mode={mode} onHandChange={setHandTool} onSelect={()=>void changeMode('design')} onCameraChange={setCamera} onNavigationStart={cancelNavigationInput} onSpaceChange={active=>{spaceNavigationRef.current=active;}} onSpaceTap={()=>{if(mode==='interact'&&runtimeReady&&isLive&&document.activeElement===surfaceRef.current)void write('/input',{version:versionOf(frame!),action:'key',key:'Space'}).catch(e=>message(e.message));}} overlay={canvasTools}>
           <div className={'canvas-frames '+(compare?'compare':'')} data-canvas-background>
@@ -392,6 +397,12 @@ export function Workbench({projectId,projectName,linked=false,prepareConnection,
     <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={e=>{if(e.target.files?.[0])void importProject(e.target.files[0]);e.target.value='';}}/>
   </div>;
 }
+function downloadJson(value:unknown,name:string){
+  const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download=name;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),0);
+}
+
 function annotationsOnFrame(frame:RuntimeFrame,followObjects:boolean,saved:Annotation[],pending:Annotation[]) {
   const overlays=new Map<string,{annotation:Annotation;bounds:Bounds}>();
   const anchoredHere=({anchor}:Annotation)=>anchor.frameId===frame.id&&sameTargetVersion(anchor.version,frame);

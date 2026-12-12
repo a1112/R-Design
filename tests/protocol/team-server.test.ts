@@ -170,9 +170,11 @@ describe('team control plane', () => {
     expect(me.data).toMatchObject({ provider: 'r-auth', user: { id: ownerId, admin: true } });
     const created = await f.project('fixture=owner-subject');
     expect((await f.request(`/projects/${created.id}`, undefined, 'fixture=owner-subject')).status).toBe(200);
+    expect((await f.request(`/v1/projects/${created.id}`, undefined, 'fixture=owner-subject')).status).toBe(200);
     expect((await f.request('/auth/logout', {}, 'fixture=owner-subject', { Origin: 'https://evil.example.test' })).status).toBe(403);
     expect((await f.request('/auth/logout', {}, 'fixture=owner-subject')).status).toBe(200);
     expect((await f.request('/projects', undefined, 'fixture=owner-subject')).status).toBe(401);
+    expect((await f.request(`/v1/projects/${created.id}`, undefined, 'fixture=owner-subject')).status).toBe(401);
   });
   it('bootstraps a password-hashed administrator and issues hashed HttpOnly sessions', async () => {
     const f = await fixture();
