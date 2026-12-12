@@ -55,6 +55,7 @@ createRoot(document.getElementById('root')!).render(<DndProvider backend={HTML5B
   const files = { 'web/src/main.tsx': originalMain, 'web/src/theme/tokens.ts': themeSource, 'web/src/theme/registry.ts': registry, 'web/src/theme/types.ts': types, 'web/package.json': JSON.stringify({ dependencies: { react: '18.3.1', 'react-dom': '18.3.1', ...versions } }) };
   for (const [file, content] of Object.entries(files)) await writeFile(path.join(upstream, file), content);
   await run('git', ['init', upstream]);
+  await run('git', ['-C', upstream, 'config', 'core.symlinks', 'true']);
   async function commit() { await run('git', ['-C', upstream, 'add', '.']); await run('git', ['-C', upstream, '-c', 'user.name=Style Test', '-c', 'user.email=test@example.invalid', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', 'commit', '-m', 'synthetic style fixture']); return (await run('git', ['-C', upstream, 'rev-parse', 'HEAD'])).stdout.trim(); }
   const sourceCommit = await commit();
   const ledger: any = { schemaVersion: 1, source: { repository: 'example/style-frontend', commit: sourceCommit }, stagedFiles: [
